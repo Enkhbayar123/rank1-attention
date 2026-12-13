@@ -117,7 +117,8 @@ class CrossDecoderBlock(nn.Module):
 class Seq2SeqCrossTransformer(nn.Module):
     """
     Encoder-Decoder Transformer for Multi-Query Associative Recall (MQAR) / Seq2Seq tasks.
-    The encoder is identical across all variants so only cross-attention parameterization varies.
+    Uses deterministic sinusoidal positional encodings so adjacent (key, value) tokens
+    at (2i, 2i+1) bind cleanly, while only cross-attention parameterization varies.
     """
 
     def __init__(
@@ -129,13 +130,19 @@ class Seq2SeqCrossTransformer(nn.Module):
         max_len: int = 256,
         cross_qk_mode: str = "rank1",
         cross_v_mode: str = "diag",
-        dropout: float = 0.1,
+        dropout: float = 0.0,
     ):
         super().__init__()
         self.d = d
         self.tok_emb = nn.Embedding(vocab_size, d)
-        self.pos_emb = nn.Parameter(torch.zeros(1, max_len, d))
-        nn.init.normal_(self.pos_emb, mean=0.0, std=0.02)
+
+        # Deterministic sinusoidal positional encoding (1, max_len, d)
+        pos = torch.arange(max_len, dtype=torch.float32).unsqueeze(1)
+        div = torch.exp(torch.arange(0, d, 2, dtype=torch.float32) * (-math.log(10000.0) / d))
+        pe = torch.zeros(1, max_len, d)
+        pe[0, :, 0::2] = torch.sin(pos * div)
+        pe[0, :, 1::2] = torch.cos(pos * div)
+        self.register_buffer("pos_emb", pe)
 
         enc_layer = nn.TransformerEncoderLayer(
             d_model=d,
@@ -146,7 +153,9 @@ class Seq2SeqCrossTransformer(nn.Module):
             batch_first=True,
             norm_first=True,
         )
-        self.encoder = nn.TransformerEncoder(enc_layer, num_layers=num_layers)
+        self.encoder = nn.TransformerEncoder(
+            enc_layer, num_layers=num_layers, enable_nested_tensor=False
+        )
         self.decoder_layers = nn.ModuleList(
             [
                 CrossDecoderBlock(
@@ -166,10 +175,10 @@ class Seq2SeqCrossTransformer(nn.Module):
         _, n_k = src_ids.shape
         _, n_q = tgt_ids.shape
 
-        mem = self.tok_emb(src_ids) + self.pos_emb[:, :n_k, :]
+        mem = self.tok_emb(src_ids) * math.sqrt(self.d) + self.pos_emb[:, :n_k, :]
         mem = self.encoder(mem)
 
-        x_q = self.tok_emb(tgt_ids) + self.pos_emb[:, :n_q, :]
+        x_q = self.tok_emb(tgt_ids) * math.sqrt(self.d) + self.pos_emb[:, :n_q, :]
         for layer in self.decoder_layers:
             x_q = layer(x_q, mem)
 

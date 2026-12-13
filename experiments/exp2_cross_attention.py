@@ -31,7 +31,6 @@ def generate_mqar_batch(batch_size: int, n_k: int, n_q: int, vocab_size: int, de
     assert n_q <= num_pairs, "n_q cannot exceed number of key-value pairs"
 
     half_vocab = vocab_size // 2
-    # Sample unique keys in [0, half_vocab) and random values in [half_vocab, vocab_size)
     keys = torch.stack([torch.randperm(half_vocab, device=device)[:num_pairs] for _ in range(batch_size)])
     vals = torch.randint(half_vocab, vocab_size, (batch_size, num_pairs), device=device)
 
@@ -39,7 +38,6 @@ def generate_mqar_batch(batch_size: int, n_k: int, n_q: int, vocab_size: int, de
     src[:, 0::2] = keys
     src[:, 1::2] = vals
 
-    # Sample n_q query indices per batch item
     query_idx = torch.stack([torch.randperm(num_pairs, device=device)[:n_q] for _ in range(batch_size)])
     tgt_in = torch.gather(keys, 1, query_idx)
     tgt_out = torch.gather(vals, 1, query_idx)
@@ -70,11 +68,19 @@ def train_and_eval_config(
         max_len=max(n_k, n_q) + 16,
         cross_qk_mode=qk_mode,
         cross_v_mode=v_mode,
-        dropout=0.05,
+        dropout=0.0,
     ).to(device)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=steps)
+    warmup_steps = max(1, int(0.05 * steps))
+
+    def lr_lambda(step: int) -> float:
+        if step < warmup_steps:
+            return float(step + 1) / float(warmup_steps)
+        progress = (step - warmup_steps) / max(1, steps - warmup_steps)
+        return 0.5 * (1.0 + math.cos(math.pi * progress))
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_lambda)
 
     model.train()
     for _ in range(steps):
@@ -93,7 +99,6 @@ def train_and_eval_config(
     val_gen = torch.Generator(device="cpu").manual_seed(999 + seed)
     with torch.no_grad():
         for _ in range(32):
-            # Generate deterministically on CPU then move to device
             torch.manual_seed(int(torch.randint(0, 10**6, (1,), generator=val_gen).item()))
             src, tgt_in, tgt_out = generate_mqar_batch(batch_size, n_k, n_q, vocab_size, device)
             preds = model(src, tgt_in).argmax(dim=-1)
@@ -139,10 +144,10 @@ def main():
         batch_size = 32
         seeds = [11]
     else:
-        nk_list = [64, 128]
+        nk_list = [32, 64]
         d_model = 128
-        vocab_size = 256
-        steps = 2500
+        vocab_size = 64
+        steps = 4000
         batch_size = 64
         seeds = [11, 22, 33]
 
@@ -169,7 +174,7 @@ def main():
                     vocab_size=vocab_size,
                     steps=steps,
                     batch_size=batch_size,
-                    lr=3e-3 if args.smoke_test else 1.5e-3,
+                    lr=3e-3 if args.smoke_test else 2e-3,
                     seed=s,
                     device=device,
                 )
