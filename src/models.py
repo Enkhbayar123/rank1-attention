@@ -171,18 +171,16 @@ class Seq2SeqCrossTransformer(nn.Module):
         self.head = nn.Linear(d, vocab_size, bias=False)
 
     def forward(self, src_ids: torch.Tensor, tgt_ids: torch.Tensor) -> torch.Tensor:
-        _, n_k = src_ids.shape
-        causal_mask = nn.Transformer.generate_square_subsequent_mask(n_k, device=src_ids.device)
+     _, n_k = src_ids.shape
+     src_emb = self.tok_emb(src_ids)
+     mem = 0.5 * (src_emb[:, 0::2, :] + src_emb[:, 1::2, :]) + self.pos_emb[:, : n_k // 2, :]
+     mem = self.encoder(mem)
 
-        mem = self.tok_emb(src_ids) * math.sqrt(self.d) + self.pos_emb[:, :n_k, :]
-        mem = self.encoder(mem, mask=causal_mask, is_causal=True)
+     x_q = self.tok_emb(tgt_ids)
+     for layer in self.decoder_layers:
+         x_q = layer(x_q, mem)
 
-        # Unordered query tokens: pure token embeddings without conflicting positional bias
-        x_q = self.tok_emb(tgt_ids) * math.sqrt(self.d)
-        for layer in self.decoder_layers:
-            x_q = layer(x_q, mem)
-
-        return self.head(self.norm_f(x_q))
+     return self.head(self.norm_f(x_q))
 
     def parameter_breakdown(self) -> dict:
         cross_qkv = sum(layer.cross_attn.count_qkv_params() for layer in self.decoder_layers)
