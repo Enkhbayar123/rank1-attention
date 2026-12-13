@@ -1,0 +1,488 @@
+{
+  "Breast Cancer": {
+    "n_tokens": 30,
+    "d_model": 64,
+    "configs": {
+      "Dense Q/K + Dense V (Baseline)": {
+        "qk_mode": "dense",
+        "v_mode": "dense",
+        "accuracy_mean": 0.9007,
+        "accuracy_std": 0.0149,
+        "macro_f1_mean": 0.8907,
+        "macro_f1_std": 0.0151,
+        "per_seed_accuracy": [
+          0.9091,
+          0.9161,
+          0.8741,
+          0.8951,
+          0.9091
+        ],
+        "per_seed_macro_f1": [
+          0.8996,
+          0.9059,
+          0.8661,
+          0.8805,
+          0.9014
+        ],
+        "qkv_params": 12288,
+        "flops": {
+          "projection_macs": 368640,
+          "interaction_macs": 115200,
+          "total_macs": 483840,
+          "total_flops": 967680
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.02739,
+          "ms_per_sample": 0.02739
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.15141,
+          "ms_per_sample": 0.00473
+        }
+      },
+      "Rank-1 Q/K + Dense V (Ablation 1)": {
+        "qk_mode": "rank1",
+        "v_mode": "dense",
+        "accuracy_mean": 0.8867,
+        "accuracy_std": 0.02,
+        "macro_f1_mean": 0.8749,
+        "macro_f1_std": 0.0223,
+        "per_seed_accuracy": [
+          0.9161,
+          0.8881,
+          0.8881,
+          0.8881,
+          0.8531
+        ],
+        "per_seed_macro_f1": [
+          0.9077,
+          0.8758,
+          0.8801,
+          0.8732,
+          0.8378
+        ],
+        "qkv_params": 4224,
+        "flops": {
+          "projection_macs": 126720,
+          "interaction_macs": 58500,
+          "total_macs": 185220,
+          "total_flops": 370440
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.03736,
+          "ms_per_sample": 0.03736
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.11242,
+          "ms_per_sample": 0.00351
+        }
+      },
+      "Dense Q/K + Diag V (Ablation 2)": {
+        "qk_mode": "dense",
+        "v_mode": "diag",
+        "accuracy_mean": 0.9007,
+        "accuracy_std": 0.0149,
+        "macro_f1_mean": 0.8911,
+        "macro_f1_std": 0.015,
+        "per_seed_accuracy": [
+          0.9091,
+          0.9161,
+          0.8741,
+          0.8951,
+          0.9091
+        ],
+        "per_seed_macro_f1": [
+          0.8996,
+          0.9059,
+          0.8661,
+          0.8818,
+          0.9022
+        ],
+        "qkv_params": 8256,
+        "flops": {
+          "projection_macs": 247680,
+          "interaction_macs": 115200,
+          "total_macs": 362880,
+          "total_flops": 725760
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.02581,
+          "ms_per_sample": 0.02581
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.13503,
+          "ms_per_sample": 0.00422
+        }
+      },
+      "Rank-1 Q/K + Diag V (Proposed)": {
+        "qk_mode": "rank1",
+        "v_mode": "diag",
+        "accuracy_mean": 0.8895,
+        "accuracy_std": 0.0156,
+        "macro_f1_mean": 0.8783,
+        "macro_f1_std": 0.0171,
+        "per_seed_accuracy": [
+          0.9161,
+          0.8881,
+          0.8881,
+          0.8881,
+          0.8671
+        ],
+        "per_seed_macro_f1": [
+          0.9077,
+          0.8758,
+          0.8801,
+          0.8732,
+          0.8546
+        ],
+        "qkv_params": 192,
+        "flops": {
+          "projection_macs": 5760,
+          "interaction_macs": 58500,
+          "total_macs": 64260,
+          "total_flops": 128520
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.03712,
+          "ms_per_sample": 0.03712
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.11673,
+          "ms_per_sample": 0.00365
+        }
+      }
+    }
+  },
+  "Wine": {
+    "n_tokens": 13,
+    "d_model": 64,
+    "configs": {
+      "Dense Q/K + Dense V (Baseline)": {
+        "qk_mode": "dense",
+        "v_mode": "dense",
+        "accuracy_mean": 0.6933,
+        "accuracy_std": 0.0218,
+        "macro_f1_mean": 0.6327,
+        "macro_f1_std": 0.0312,
+        "per_seed_accuracy": [
+          0.7111,
+          0.6667,
+          0.7111,
+          0.6667,
+          0.7111
+        ],
+        "per_seed_macro_f1": [
+          0.6543,
+          0.5829,
+          0.6731,
+          0.6161,
+          0.637
+        ],
+        "qkv_params": 12288,
+        "flops": {
+          "projection_macs": 159744,
+          "interaction_macs": 21632,
+          "total_macs": 181376,
+          "total_flops": 362752
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.02477,
+          "ms_per_sample": 0.02477
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.13966,
+          "ms_per_sample": 0.00436
+        }
+      },
+      "Rank-1 Q/K + Dense V (Ablation 1)": {
+        "qk_mode": "rank1",
+        "v_mode": "dense",
+        "accuracy_mean": 0.6933,
+        "accuracy_std": 0.0327,
+        "macro_f1_mean": 0.6079,
+        "macro_f1_std": 0.0685,
+        "per_seed_accuracy": [
+          0.7111,
+          0.7111,
+          0.6444,
+          0.7333,
+          0.6667
+        ],
+        "per_seed_macro_f1": [
+          0.6576,
+          0.594,
+          0.5427,
+          0.7124,
+          0.533
+        ],
+        "qkv_params": 4224,
+        "flops": {
+          "projection_macs": 54912,
+          "interaction_macs": 10985,
+          "total_macs": 65897,
+          "total_flops": 131794
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.03653,
+          "ms_per_sample": 0.03653
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.09621,
+          "ms_per_sample": 0.00301
+        }
+      },
+      "Dense Q/K + Diag V (Ablation 2)": {
+        "qk_mode": "dense",
+        "v_mode": "diag",
+        "accuracy_mean": 0.7156,
+        "accuracy_std": 0.0259,
+        "macro_f1_mean": 0.6683,
+        "macro_f1_std": 0.0513,
+        "per_seed_accuracy": [
+          0.7333,
+          0.6667,
+          0.7333,
+          0.7333,
+          0.7111
+        ],
+        "per_seed_macro_f1": [
+          0.6934,
+          0.5829,
+          0.7094,
+          0.7189,
+          0.637
+        ],
+        "qkv_params": 8256,
+        "flops": {
+          "projection_macs": 107328,
+          "interaction_macs": 21632,
+          "total_macs": 128960,
+          "total_flops": 257920
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.02737,
+          "ms_per_sample": 0.02737
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.13857,
+          "ms_per_sample": 0.00433
+        }
+      },
+      "Rank-1 Q/K + Diag V (Proposed)": {
+        "qk_mode": "rank1",
+        "v_mode": "diag",
+        "accuracy_mean": 0.7156,
+        "accuracy_std": 0.0514,
+        "macro_f1_mean": 0.6505,
+        "macro_f1_std": 0.0855,
+        "per_seed_accuracy": [
+          0.7556,
+          0.7333,
+          0.6444,
+          0.7778,
+          0.6667
+        ],
+        "per_seed_macro_f1": [
+          0.7316,
+          0.6441,
+          0.5427,
+          0.7611,
+          0.5728
+        ],
+        "qkv_params": 192,
+        "flops": {
+          "projection_macs": 2496,
+          "interaction_macs": 10985,
+          "total_macs": 13481,
+          "total_flops": 26962
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.03621,
+          "ms_per_sample": 0.03621
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.0977,
+          "ms_per_sample": 0.00305
+        }
+      }
+    }
+  },
+  "Digits": {
+    "n_tokens": 64,
+    "d_model": 64,
+    "configs": {
+      "Dense Q/K + Dense V (Baseline)": {
+        "qk_mode": "dense",
+        "v_mode": "dense",
+        "accuracy_mean": 0.2227,
+        "accuracy_std": 0.0099,
+        "macro_f1_mean": 0.1839,
+        "macro_f1_std": 0.0116,
+        "per_seed_accuracy": [
+          0.2356,
+          0.2333,
+          0.2111,
+          0.2156,
+          0.2178
+        ],
+        "per_seed_macro_f1": [
+          0.204,
+          0.1892,
+          0.1716,
+          0.175,
+          0.1797
+        ],
+        "qkv_params": 12288,
+        "flops": {
+          "projection_macs": 786432,
+          "interaction_macs": 524288,
+          "total_macs": 1310720,
+          "total_flops": 2621440
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.02889,
+          "ms_per_sample": 0.02889
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.20704,
+          "ms_per_sample": 0.00647
+        }
+      },
+      "Rank-1 Q/K + Dense V (Ablation 1)": {
+        "qk_mode": "rank1",
+        "v_mode": "dense",
+        "accuracy_mean": 0.2089,
+        "accuracy_std": 0.0183,
+        "macro_f1_mean": 0.1678,
+        "macro_f1_std": 0.025,
+        "per_seed_accuracy": [
+          0.2267,
+          0.2067,
+          0.1756,
+          0.2111,
+          0.2244
+        ],
+        "per_seed_macro_f1": [
+          0.1958,
+          0.1644,
+          0.1317,
+          0.1514,
+          0.1955
+        ],
+        "qkv_params": 4224,
+        "flops": {
+          "projection_macs": 270336,
+          "interaction_macs": 266240,
+          "total_macs": 536576,
+          "total_flops": 1073152
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.04322,
+          "ms_per_sample": 0.04322
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.17753,
+          "ms_per_sample": 0.00555
+        }
+      },
+      "Dense Q/K + Diag V (Ablation 2)": {
+        "qk_mode": "dense",
+        "v_mode": "diag",
+        "accuracy_mean": 0.228,
+        "accuracy_std": 0.015,
+        "macro_f1_mean": 0.1926,
+        "macro_f1_std": 0.0155,
+        "per_seed_accuracy": [
+          0.2511,
+          0.24,
+          0.2111,
+          0.22,
+          0.2178
+        ],
+        "per_seed_macro_f1": [
+          0.2204,
+          0.1975,
+          0.177,
+          0.1815,
+          0.1866
+        ],
+        "qkv_params": 8256,
+        "flops": {
+          "projection_macs": 528384,
+          "interaction_macs": 524288,
+          "total_macs": 1052672,
+          "total_flops": 2105344
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.02881,
+          "ms_per_sample": 0.02881
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.20502,
+          "ms_per_sample": 0.00641
+        }
+      },
+      "Rank-1 Q/K + Diag V (Proposed)": {
+        "qk_mode": "rank1",
+        "v_mode": "diag",
+        "accuracy_mean": 0.2129,
+        "accuracy_std": 0.0203,
+        "macro_f1_mean": 0.1729,
+        "macro_f1_std": 0.0284,
+        "per_seed_accuracy": [
+          0.2289,
+          0.2133,
+          0.1756,
+          0.2133,
+          0.2333
+        ],
+        "per_seed_macro_f1": [
+          0.1987,
+          0.172,
+          0.1314,
+          0.1537,
+          0.2087
+        ],
+        "qkv_params": 192,
+        "flops": {
+          "projection_macs": 12288,
+          "interaction_macs": 266240,
+          "total_macs": 278528,
+          "total_flops": 557056
+        },
+        "latency_b1": {
+          "batch_size": 1,
+          "ms_per_batch": 0.0351,
+          "ms_per_sample": 0.0351
+        },
+        "latency_b32": {
+          "batch_size": 32,
+          "ms_per_batch": 0.17558,
+          "ms_per_sample": 0.00549
+        }
+      }
+    }
+  }
+}
