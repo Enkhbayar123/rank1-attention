@@ -1,0 +1,299 @@
+{
+  "hardware": {
+    "device": "cpu",
+    "gpu_name": "CPU",
+    "vram_total_mb": 0.0
+  },
+  "smoke_test": true,
+  "datasets": {
+    "shakespeare": {
+      "vocab_size": 65,
+      "d_model": 64,
+      "num_heads": 4,
+      "num_layers": 2,
+      "seq_len": 64,
+      "configs": {
+        "1. Dense Q/K + Dense V (Exact)": {
+          "val_ppl_mean": 3390981.491,
+          "val_ppl_std": 0.0,
+          "per_seed_ppl": [
+            3390981.491
+          ],
+          "param_breakdown": {
+            "qkv_params_per_layer": 12288,
+            "qkv_params_total": 24576,
+            "cheb_activation_params_total": 0,
+            "total_model_params": 107840
+          },
+          "attn_flops_per_layer": {
+            "projection_macs": 786432,
+            "interaction_macs": 524288,
+            "total_macs": 1310720,
+            "total_flops": 2621440
+          },
+          "latencies": {
+            "B=1": {
+              "device": "cpu",
+              "batch_size": 1,
+              "ms_per_batch": 0.05702,
+              "ms_per_sample": 0.05702,
+              "peak_vram_mb": 0.0
+            },
+            "B=16": {
+              "device": "cpu",
+              "batch_size": 16,
+              "ms_per_batch": 0.38594,
+              "ms_per_sample": 0.02412,
+              "peak_vram_mb": 0.0
+            }
+          }
+        },
+        "2. Rank-1 Q/K + Dense V (Exact)": {
+          "val_ppl_mean": 9692915.013,
+          "val_ppl_std": 0.0,
+          "per_seed_ppl": [
+            9692915.013
+          ],
+          "param_breakdown": {
+            "qkv_params_per_layer": 4224,
+            "qkv_params_total": 8448,
+            "cheb_activation_params_total": 0,
+            "total_model_params": 91712
+          },
+          "attn_flops_per_layer": {
+            "projection_macs": 270336,
+            "interaction_macs": 266240,
+            "total_macs": 536576,
+            "total_flops": 1073152
+          },
+          "latencies": {
+            "B=1": {
+              "device": "cpu",
+              "batch_size": 1,
+              "ms_per_batch": 0.06526,
+              "ms_per_sample": 0.06526,
+              "peak_vram_mb": 0.0
+            },
+            "B=16": {
+              "device": "cpu",
+              "batch_size": 16,
+              "ms_per_batch": 0.32004,
+              "ms_per_sample": 0.02,
+              "peak_vram_mb": 0.0
+            }
+          }
+        },
+        "3. Dense Q/K + Diag V (Exact)": {
+          "val_ppl_mean": 405589.022,
+          "val_ppl_std": 0.0,
+          "per_seed_ppl": [
+            405589.022
+          ],
+          "param_breakdown": {
+            "qkv_params_per_layer": 8256,
+            "qkv_params_total": 16512,
+            "cheb_activation_params_total": 0,
+            "total_model_params": 99776
+          },
+          "attn_flops_per_layer": {
+            "projection_macs": 528384,
+            "interaction_macs": 524288,
+            "total_macs": 1052672,
+            "total_flops": 2105344
+          },
+          "latencies": {
+            "B=1": {
+              "device": "cpu",
+              "batch_size": 1,
+              "ms_per_batch": 0.06006,
+              "ms_per_sample": 0.06006,
+              "peak_vram_mb": 0.0
+            },
+            "B=16": {
+              "device": "cpu",
+              "batch_size": 16,
+              "ms_per_batch": 0.39145,
+              "ms_per_sample": 0.02447,
+              "peak_vram_mb": 0.0
+            }
+          }
+        },
+        "4. Rank-1 Q/K + Diag V (Exact)": {
+          "val_ppl_mean": 2745847.264,
+          "val_ppl_std": 0.0,
+          "per_seed_ppl": [
+            2745847.264
+          ],
+          "param_breakdown": {
+            "qkv_params_per_layer": 192,
+            "qkv_params_total": 384,
+            "cheb_activation_params_total": 0,
+            "total_model_params": 83648
+          },
+          "attn_flops_per_layer": {
+            "projection_macs": 12288,
+            "interaction_macs": 266240,
+            "total_macs": 278528,
+            "total_flops": 557056
+          },
+          "latencies": {
+            "B=1": {
+              "device": "cpu",
+              "batch_size": 1,
+              "ms_per_batch": 0.06663,
+              "ms_per_sample": 0.06663,
+              "peak_vram_mb": 0.0
+            },
+            "B=16": {
+              "device": "cpu",
+              "batch_size": 16,
+              "ms_per_batch": 0.3167,
+              "ms_per_sample": 0.01979,
+              "peak_vram_mb": 0.0
+            }
+          }
+        },
+        "5a. Rank-1 + Chebyshev (K=4)": {
+          "val_ppl_mean": 2807457.858,
+          "val_ppl_std": 0.0,
+          "per_seed_ppl": [
+            2807457.858
+          ],
+          "param_breakdown": {
+            "qkv_params_per_layer": 192,
+            "qkv_params_total": 384,
+            "cheb_activation_params_total": 0,
+            "total_model_params": 83648
+          },
+          "attn_flops_per_layer": {
+            "projection_macs": 12288,
+            "interaction_macs": 40960,
+            "total_macs": 53248,
+            "total_flops": 106496
+          },
+          "latencies": {
+            "B=1": {
+              "device": "cpu",
+              "batch_size": 1,
+              "ms_per_batch": 0.12741,
+              "ms_per_sample": 0.12741,
+              "peak_vram_mb": 0.0
+            },
+            "B=16": {
+              "device": "cpu",
+              "batch_size": 16,
+              "ms_per_batch": 0.70322,
+              "ms_per_sample": 0.04395,
+              "peak_vram_mb": 0.0
+            }
+          }
+        },
+        "5b. Rank-1 + Chebyshev (K=6)": {
+          "val_ppl_mean": 2740032.446,
+          "val_ppl_std": 0.0,
+          "per_seed_ppl": [
+            2740032.446
+          ],
+          "param_breakdown": {
+            "qkv_params_per_layer": 192,
+            "qkv_params_total": 384,
+            "cheb_activation_params_total": 0,
+            "total_model_params": 83648
+          },
+          "attn_flops_per_layer": {
+            "projection_macs": 12288,
+            "interaction_macs": 57344,
+            "total_macs": 69632,
+            "total_flops": 139264
+          },
+          "latencies": {
+            "B=1": {
+              "device": "cpu",
+              "batch_size": 1,
+              "ms_per_batch": 0.16284,
+              "ms_per_sample": 0.16284,
+              "peak_vram_mb": 0.0
+            },
+            "B=16": {
+              "device": "cpu",
+              "batch_size": 16,
+              "ms_per_batch": 0.88147,
+              "ms_per_sample": 0.05509,
+              "peak_vram_mb": 0.0
+            }
+          }
+        },
+        "5c. Rank-1 + Chebyshev (K=8)": {
+          "val_ppl_mean": 2745897.019,
+          "val_ppl_std": 0.0,
+          "per_seed_ppl": [
+            2745897.019
+          ],
+          "param_breakdown": {
+            "qkv_params_per_layer": 192,
+            "qkv_params_total": 384,
+            "cheb_activation_params_total": 0,
+            "total_model_params": 83648
+          },
+          "attn_flops_per_layer": {
+            "projection_macs": 12288,
+            "interaction_macs": 73728,
+            "total_macs": 86016,
+            "total_flops": 172032
+          },
+          "latencies": {
+            "B=1": {
+              "device": "cpu",
+              "batch_size": 1,
+              "ms_per_batch": 0.20288,
+              "ms_per_sample": 0.20288,
+              "peak_vram_mb": 0.0
+            },
+            "B=16": {
+              "device": "cpu",
+              "batch_size": 16,
+              "ms_per_batch": 1.14027,
+              "ms_per_sample": 0.07127,
+              "peak_vram_mb": 0.0
+            }
+          }
+        },
+        "6. Rank-1 Exact + Phi_{4,4} Act": {
+          "val_ppl_mean": 9168235.786,
+          "val_ppl_std": 0.0,
+          "per_seed_ppl": [
+            9168235.786
+          ],
+          "param_breakdown": {
+            "qkv_params_per_layer": 192,
+            "qkv_params_total": 384,
+            "cheb_activation_params_total": 2056,
+            "total_model_params": 85704
+          },
+          "attn_flops_per_layer": {
+            "projection_macs": 12288,
+            "interaction_macs": 266240,
+            "total_macs": 278528,
+            "total_flops": 557056
+          },
+          "latencies": {
+            "B=1": {
+              "device": "cpu",
+              "batch_size": 1,
+              "ms_per_batch": 0.06675,
+              "ms_per_sample": 0.06675,
+              "peak_vram_mb": 0.0
+            },
+            "B=16": {
+              "device": "cpu",
+              "batch_size": 16,
+              "ms_per_batch": 0.31527,
+              "ms_per_sample": 0.0197,
+              "peak_vram_mb": 0.0
+            }
+          }
+        }
+      }
+    }
+  }
+}

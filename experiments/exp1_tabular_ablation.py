@@ -40,7 +40,10 @@ def run_ablation():
         results[ds_name] = {"n_tokens": n_tokens, "d_model": D_MODEL, "configs": {}}
 
         print(f"\n==================== {ds_name} (n={n_tokens}, d={D_MODEL}) ====================")
-        header = f"{'Configuration':<34} | {'Accuracy':<17} | {'Macro-F1':<17} | {'Params':>7} | {'Proj MACs':>9} | {'B=1 ms':>8} | {'B=32 ms':>8}"
+        header = (
+            f"{'Configuration':<34} | {'Accuracy':<17} | {'Macro-F1':<17} | "
+            f"{'Params':>7} | {'Proj MACs':>9} | {'B=1 ms':>8} | {'B=32 ms':>8}"
+        )
         print(header)
         print("-" * len(header))
 
@@ -58,15 +61,15 @@ def run_ablation():
                 X_test = scaler.transform(X_raw[test_idx])
                 y_train, y_test = y_raw[train_idx], y_raw[test_idx]
 
-                # Seeded frozen attention extractor
+                # Seeded frozen attention extractor (unit-variance init)
                 extractor = FrozenAttentionFeatureExtractor(
-                    d=D_MODEL, qk_mode=qk_mode, v_mode=v_mode, seed=seed, init_std=0.1
+                    d=D_MODEL, qk_mode=qk_mode, v_mode=v_mode, seed=seed, init_std=1.0 / np.sqrt(D_MODEL)
                 )
 
-                Z_train = extractor(torch.tensor(X_train, dtype=torch.float32)).numpy()
-                Z_test = extractor(torch.tensor(X_test, dtype=torch.float32)).numpy()
+                Z_train = extractor(torch.tensor(X_train, dtype=torch.float32)).numpy().astype(np.float64)
+                Z_test = extractor(torch.tensor(X_test, dtype=torch.float32)).numpy().astype(np.float64)
 
-                clf = LogisticRegression(max_iter=1000, random_state=seed)
+                clf = LogisticRegression(max_iter=2000, C=1.0, solver="saga", random_state=seed)
                 clf.fit(Z_train, y_train)
                 preds = clf.predict(Z_test)
 
