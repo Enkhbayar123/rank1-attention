@@ -1,0 +1,267 @@
+import argparse
+import json
+import math
+import urllib.request
+from pathlib import Path
+import numpy as np
+import torch
+
+from src.models import MiniGPT
+from src.profiler import get_device_info, compute_attention_flops, benchmark_latency
+
+
+LLM_CONFIGS = [
+    ("1. Dense Q/K + Dense V (Exact)", "dense_dense", None, False),
+    ("2. Rank-1 Q/K + Dense V (Exact)", "rank1_dense", None, False),
+    ("3. Dense Q/K + Diag V (Exact)", "dense_diag", None, False),
+    ("4. Rank-1 Q/K + Diag V (Exact)", "rank1_diag", None, False),
+    ("5a. Rank-1 + Chebyshev (K=4)", "chebyshev_rank1", 4, False),
+    ("5b. Rank-1 + Chebyshev (K=6)", "chebyshev_rank1", 6, False),
+    ("5c. Rank-1 + Chebyshev (K=8)", "chebyshev_rank1", 8, False),
+    ("6. Rank-1 Exact + Phi_{4,4} Act", "rank1_diag", None, True),
+]
+
+SHAKESPEARE_URL = "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
+WIKITEXT2_TRAIN_URL = "https://raw.githubusercontent.com/pytorch/examples/main/word_language_model/data/wikitext-2/train.txt"
+WIKITEXT2_VALID_URL = "https://raw.githubusercontent.com/pytorch/examples/main/word_language_model/data/wikitext-2/valid.txt"
+
+
+def prepare_dataset(dataset_name: str, data_dir: Path = Path("data")) -> tuple:
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    if dataset_name == "shakespeare":
+        txt_path = data_dir / "tinyshakespeare.txt"
+        if not txt_path.exists():
+            urllib.request.urlretrieve(SHAKESPEARE_URL, txt_path)
+        text = txt_path.read_text(encoding="utf-8")
+        chars = sorted(list(set(text)))
+        stoi = {ch: i for i, ch in enumerate(chars)}
+        ids = torch.tensor([stoi[c] for c in text], dtype=torch.long)
+        split = int(0.9 * len(ids))
+        return ids[:split], ids[split:], len(chars)
+
+    elif dataset_name == "wikitext2":
+        tr_path = data_dir / "wikitext2_train.txt"
+        va_path = data_dir / "wikitext2_valid.txt"
+        if not tr_path.exists():
+            urllib.request.urlretrieve(WIKITEXT2_TRAIN_URL, tr_path)
+        if not va_path.exists():
+            urllib.request.urlretrieve(WIKITEXT2_VALID_URL, va_path)
+
+        train_text = tr_path.read_text(encoding="utf-8")
+        valid_text = va_path.read_text(encoding="utf-8")
+
+        # Use tiktoken GPT-2 BPE if installed; otherwise deterministic word-level vocabulary
+        try:
+            import tiktoken
+            enc = tiktoken.get_encoding("gpt2")
+            train_ids = torch.tensor(enc.encode(train_text), dtype=torch.long)
+            valid_ids = torch.tensor(enc.encode(valid_text), dtype=torch.long)
+            return train_ids, valid_ids, enc.n_vocab
+        except ImportError:
+            train_tokens = train_text.split()
+            valid_tokens = valid_text.split()
+            vocab = {"<unk>": 0}
+            for tok in train_tokens:
+                if tok not in vocab:
+                    vocab[tok] = len(vocab)
+            train_ids = torch.tensor([vocab[t] for t in train_tokens], dtype=torch.long)
+            valid_ids = torch.tensor([vocab.get(t, 0) for t in valid_tokens], dtype=torch.long)
+            return train_ids, valid_ids, len(vocab)
+
+    raise ValueError(f"Unknown dataset: {dataset_name}")
+
+
+def get_batch(data: torch.Tensor, batch_size: int, seq_len: int, device: str):
+    ix = torch.randint(len(data) - seq_len - 1, (batch_size,))
+    x = torch.stack([data[i : i + seq_len] for i in ix]).to(device)
+    y = torch.stack([data[i + 1 : i + 1 + seq_len] for i in ix]).to(device)
+    return x, y
+
+
+@torch.no_grad()
+def evaluate_ppl(model: MiniGPT, val_data: torch.Tensor, batch_size: int, seq_len: int, device: str, eval_batches: int = 40) -> tuple:
+    model.eval()
+    losses = []
+    # Fixed deterministic validation windows
+    stride = max(1, (len(val_data) - seq_len - 1) // eval_batches)
+    for b in range(eval_batches):
+        start = (b * stride) % (len(val_data) - seq_len - 1)
+        x = val_data[start : start + seq_len].unsqueeze(0).expand(batch_size, -1).to(device)
+        y = val_data[start + 1 : start + 1 + seq_len].unsqueeze(0).expand(batch_size, -1).to(device)
+        _, loss = model(x, y)
+        losses.append(loss.item())
+    mean_loss = float(np.mean(losses))
+    ppl = float(math.exp(min(mean_loss, 20.0)))
+    return round(mean_loss, 4), round(ppl, 3)
+
+
+def train_lm_variant(
+    train_data: torch.Tensor,
+    val_data: torch.Tensor,
+    vocab_size: int,
+    attn_variant: str,
+    chebyshev_degree: int,
+    use_chebyshev_act: bool,
+    d_model: int,
+    num_heads: int,
+    num_layers: int,
+    seq_len: int,
+    steps: int,
+    batch_size: int,
+    lr: float,
+    seed: int,
+    device: str,
+    smoke_test: bool = False,
+) -> dict:
+    torch.manual_seed(seed)
+    model = MiniGPT(
+        vocab_size=vocab_size,
+        d=d_model,
+        num_heads=num_heads,
+        num_layers=num_layers,
+        max_seq_len=seq_len,
+        attn_variant=attn_variant,
+        chebyshev_degree=chebyshev_degree if chebyshev_degree is not None else 6,
+        use_chebyshev_act=use_chebyshev_act,
+        act_rank_R=4,
+        act_degree_K=4,
+        dropout=0.1,
+    ).to(device)
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.1)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=steps)
+
+    model.train()
+    for _ in range(steps):
+        xb, yb = get_batch(train_data, batch_size, seq_len, device)
+        _, loss = model(xb, yb)
+        optimizer.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
+        scheduler.step()
+
+    val_loss, val_ppl = evaluate_ppl(
+        model, val_data, batch_size=min(batch_size, 16), seq_len=seq_len, device=device, eval_batches=10 if smoke_test else 40
+    )
+
+    param_info = model.parameter_breakdown()
+    qk_mode = "dense" if attn_variant.startswith("dense") else "rank1"
+    v_mode = "dense" if attn_variant.endswith("dense") else "diag"
+    flops_info = compute_attention_flops(
+        n=seq_len, d=d_model, qk_mode=qk_mode, v_mode=v_mode, chebyshev_degree=chebyshev_degree
+    )
+
+    # Warm-up batched latency & peak VRAM across batch sizes
+    batch_sizes = [1, 16] if smoke_test else [1, 16, 64]
+    latencies = {}
+    for bs in batch_sizes:
+        latencies[f"B={bs}"] = benchmark_latency(
+            model.blocks[0].attn,
+            n=seq_len,
+            d=d_model,
+            batch_size=bs,
+            warmup_iters=15 if smoke_test else 50,
+            timed_iters=40 if smoke_test else 200,
+            device=device,
+        )
+
+    return {
+        "val_loss": val_loss,
+        "val_ppl": val_ppl,
+        "param_breakdown": param_info,
+        "attn_flops_per_layer": flops_info,
+        "latencies": latencies,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Experiment 3: Small Causal LLM Benchmark")
+    parser.add_argument("--smoke-test", action="store_true", help="Fast local CPU smoke test")
+    parser.add_argument("--datasets", nargs="+", default=["shakespeare", "wikitext2"])
+    args = parser.parse_args()
+
+    hw = get_device_info()
+    device = hw["device"]
+
+    if args.smoke_test:
+        datasets = ["shakespeare"]
+        d_model, num_heads, num_layers, seq_len = 64, 4, 2, 64
+        steps, batch_size, lr = 30, 16, 1e-3
+        seeds = [11]
+    else:
+        datasets = args.datasets
+        d_model, num_heads, num_layers, seq_len = 256, 8, 4, 256
+        steps, batch_size, lr = 3000, 32, 6e-4
+        seeds = [11, 22, 33]
+
+    results = {"hardware": hw, "smoke_test": args.smoke_test, "datasets": {}}
+
+    for ds_name in datasets:
+        train_data, val_data, vocab_size = prepare_dataset(ds_name)
+        results["datasets"][ds_name] = {
+            "vocab_size": vocab_size,
+            "d_model": d_model,
+            "num_heads": num_heads,
+            "num_layers": num_layers,
+            "seq_len": seq_len,
+            "configs": {},
+        }
+
+        print(f"\n=== Exp 3: Small Causal LLM on {ds_name} (vocab={vocab_size}, d={d_model}, h={num_heads}, L={num_layers}, n={seq_len}) ===")
+        header = f"{'Model Variant':<33} | {'Val PPL':<17} | {'QKV/Layer':>9} | {'Act Params':>10} | {'Attn MACs':>10} | {'B=16 ms':>8}"
+        print(header)
+        print("-" * len(header))
+
+        for label, variant, deg, use_act in LLM_CONFIGS:
+            runs = [
+                train_lm_variant(
+                    train_data=train_data,
+                    val_data=val_data,
+                    vocab_size=vocab_size,
+                    attn_variant=variant,
+                    chebyshev_degree=deg,
+                    use_chebyshev_act=use_act,
+                    d_model=d_model,
+                    num_heads=num_heads,
+                    num_layers=num_layers,
+                    seq_len=seq_len,
+                    steps=steps,
+                    batch_size=batch_size,
+                    lr=lr,
+                    seed=s,
+                    device=device,
+                    smoke_test=args.smoke_test,
+                )
+                for s in seeds
+            ]
+
+            ppls = [r["val_ppl"] for r in runs]
+            ppl_mean, ppl_std = float(np.mean(ppls)), float(np.std(ppls))
+            ref = runs[0]
+
+            results["datasets"][ds_name]["configs"][label] = {
+                "val_ppl_mean": round(ppl_mean, 3),
+                "val_ppl_std": round(ppl_std, 3),
+                "per_seed_ppl": ppls,
+                "param_breakdown": ref["param_breakdown"],
+                "attn_flops_per_layer": ref["attn_flops_per_layer"],
+                "latencies": ref["latencies"],
+            }
+
+            print(
+                f"{label:<33} | {ppl_mean:>7.2f} ± {ppl_std:<6.2f} | "
+                f"{ref['param_breakdown']['qkv_params_per_layer']:>9,} | "
+                f"{ref['param_breakdown']['cheb_activation_params_total']:>10,} | "
+                f"{ref['attn_flops_per_layer']['total_macs']:>10,} | "
+                f"{ref['latencies']['B=16']['ms_per_sample']:>8.4f}"
+            )
+
+    out_path = Path("results/exp3_small_llm.json")
+    out_path.write_text(json.dumps(results, indent=2))
+    print(f"\nSaved Small Causal LLM results to {out_path}")
+
+
+if __name__ == "__main__":
+    main()
