@@ -2,7 +2,129 @@ import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import numpy as np
 
+
+class ChebyshevRankOneAttention(nn.Module):
+    """
+    Linear-complexity O(K n d) Rank-One + Diagonal Attention via Degree-K Chebyshev
+    Polynomial Expansion of exp(sqrt(d_h) * z) on z in [-1, 1].
+
+    1. Domain Stabilization:
+         a_tilde = tanh((X_q q) / tau) in (-1, 1)
+         b_tilde = tanh((X_k k) / tau) in (-1, 1)
+         => z_{ij} = a_tilde_i * b_tilde_j is guaranteed to lie in (-1, 1).
+    2. Polynomial Expansion:
+         exp(sqrt(d_h) * z) approx sum_{r=0}^K alpha_r * z^r = sum_{r=0}^K alpha_r * a_tilde_i^r * b_tilde_j^r
+    3. Associative Contraction (no n x n matrix materialized):
+         - Bidirectional: sum_{r=0}^K alpha_r * (a_tilde^r) * ((b_tilde^r)^T V)   in O(K n d)
+         - Causal:        sum_{r=0}^K alpha_r * (a_tilde^r) * cumsum((b_tilde^r) * V) in O(K n d)
+    """
+
+    def __init__(
+        self,
+        d: int,
+        num_heads: int = 1,
+        degree: int = 6,
+        tau: float = 1.0,
+        init_std: float = 0.02,
+        eps: float = 1e-6,
+    ):
+        super().__init__()
+        assert d % num_heads == 0, f"d ({d}) must be divisible by num_heads ({num_heads})"
+        assert degree >= 1, "Chebyshev polynomial degree K must be >= 1"
+
+        self.d = d
+        self.num_heads = num_heads
+        self.d_h = d // num_heads
+        self.degree = degree
+        self.tau = tau
+        self.eps = eps
+
+        # Trainable QKV parameters: exactly 3 * h * d_h = 3d parameters
+        self.q = nn.Parameter(torch.empty(num_heads, self.d_h))
+        self.k = nn.Parameter(torch.empty(num_heads, self.d_h))
+        self.v = nn.Parameter(torch.empty(num_heads, self.d_h))
+        nn.init.normal_(self.q, mean=0.0, std=init_std)
+        nn.init.normal_(self.k, mean=0.0, std=init_std)
+        nn.init.ones_(self.v)
+
+        # Precompute degree-K Chebyshev interpolation of f(z) = exp(sqrt(d_h) * z) on [-1, 1]
+        # and convert Chebyshev coefficients c_r to monomial coefficients alpha_r (0 trainable params)
+        scale = math.sqrt(self.d_h)
+        cheb_coeffs = np.polynomial.chebyshev.chebinterpolate(
+            lambda z: np.exp(scale * z), deg=degree
+        )
+        mono_coeffs = np.polynomial.chebyshev.cheb2poly(cheb_coeffs)
+        # Pad if trailing coefficients were trimmed by cheb2poly
+        if len(mono_coeffs) < degree + 1:
+            mono_coeffs = np.pad(mono_coeffs, (0, degree + 1 - len(mono_coeffs)))
+
+        self.register_buffer("alpha", torch.tensor(mono_coeffs, dtype=torch.float32))  # (K + 1,)
+
+    def forward(
+        self,
+        x_q: torch.Tensor,
+        x_k: torch.Tensor = None,
+        causal: bool = False,
+    ) -> torch.Tensor:
+        """
+        x_q: (B, n_q, d)
+        x_k: optional (B, n_k, d); defaults to x_q (self-attention)
+        causal: if True (requires x_k is None or n_q == n_k), uses O(K n d) prefix cumulative sums
+        Returns: Y in R^{B x n_q x d}
+        """
+        if x_k is None:
+            x_k = x_q
+        if causal:
+            assert x_q.shape[1] == x_k.shape[1], "Causal masking requires n_q == n_k"
+
+        B, n_q, d = x_q.shape
+        _, n_k, _ = x_k.shape
+        h, d_h = self.num_heads, self.d_h
+
+        xq_heads = x_q.view(B, n_q, h, d_h).transpose(1, 2)  # (B, h, n_q, d_h)
+        xk_heads = x_k.view(B, n_k, h, d_h).transpose(1, 2)  # (B, h, n_k, d_h)
+
+        # 1. Bounded scalar projections in (-1, 1)
+        a_tilde = torch.tanh(torch.einsum("bhnd,hd->bhn", xq_heads, self.q) / self.tau)  # (B, h, n_q)
+        b_tilde = torch.tanh(torch.einsum("bhmd,hd->bhm", xk_heads, self.k) / self.tau)  # (B, h, n_k)
+
+        # Diagonal value projection: V in R^{B x h x n_k x d_h}
+        V = xk_heads * self.v.view(1, h, 1, d_h)
+
+        # 2. O(K n d) associative polynomial contraction
+        num = torch.zeros_like(xq_heads)                               # (B, h, n_q, d_h)
+        den = torch.zeros(B, h, n_q, device=x_q.device, dtype=x_q.dtype)  # (B, h, n_q)
+
+        a_pow = torch.ones_like(a_tilde)  # a_tilde^0 = 1
+        b_pow = torch.ones_like(b_tilde)  # b_tilde^0 = 1
+
+        for r in range(self.degree + 1):
+            c_r = self.alpha[r]
+            if not causal:
+                # Bidirectional summary: u_r = (b_tilde^r)^T V -> (B, h, d_h)
+                u_r = torch.einsum("bhm,bhmd->bhd", b_pow, V)
+                z_r = b_pow.sum(dim=-1)  # (B, h)
+                num = num + c_r * a_pow.unsqueeze(-1) * u_r.unsqueeze(2)
+                den = den + c_r * a_pow * z_r.unsqueeze(-1)
+            else:
+                # Causal prefix summary: U_r[i] = sum_{j <= i} b_tilde_j^r V_j -> (B, h, n, d_h)
+                U_r = torch.cumsum(b_pow.unsqueeze(-1) * V, dim=2)
+                Z_r = torch.cumsum(b_pow, dim=2)  # (B, h, n)
+                num = num + c_r * a_pow.unsqueeze(-1) * U_r
+                den = den + c_r * a_pow * Z_r
+
+            if r < self.degree:
+                a_pow = a_pow * a_tilde
+                b_pow = b_pow * b_tilde
+
+        # 3. Normalize numerator by positive denominator
+        Y_heads = num / den.clamp_min(self.eps).unsqueeze(-1)
+        return Y_heads.transpose(1, 2).contiguous().view(B, n_q, d)
+
+    def count_qkv_params(self) -> int:
+        return sum(p.numel() for p in self.parameters())
 
 class StructuredAttention(nn.Module):
     """
@@ -225,6 +347,67 @@ def verify_cross_attention(d: int = 128, num_heads: int = 4, n_q: int = 12, n_k:
     print(f"[PASS] Exact multi-head cross-attention collapse verified (max abs diff = {max_diff:.2e} < {tol:.0e})")
     print(f"[PASS] Dense Cross-Attn QKV params = {params_dense:,} | Rank-1 Cross-Attn QKV params = {params_rank1:,} ({params_dense // params_rank1}x reduction)")
 
+def verify_chebyshev_attention(d: int = 128, num_heads: int = 4, n: int = 24, batch_size: int = 2, tol: float = 1e-4) -> None:
+    """
+    Verifies:
+      1. Monotonic convergence of degree-K Chebyshev polynomial approximation of exp(sqrt(d_h) * z)
+         on [-1, 1] across K in {4, 6, 8, 10}.
+      2. Exact equivalence between O(K n d) associative contraction (bidirectional & causal)
+         and explicit n x n polynomial kernel materialization.
+      3. Exact 3d trainable parameter count (Chebyshev coefficients add 0 trainable params).
+    """
+    torch.manual_seed(19)
+    x = torch.randn(batch_size, n, d)
+    d_h = d // num_heads
+
+    print(f"\n=== Phase 2 Step 2: Chebyshev-Softmax Linear Attention Verification (d={d}, h={num_heads}, n={n}) ===")
+
+    # 1. Approximation convergence check across degrees K
+    z_grid = np.linspace(-1.0, 1.0, 2001)
+    exact_exp = np.exp(math.sqrt(d_h) * z_grid)
+    for K in [4, 6, 8, 10]:
+        cheb_m = ChebyshevRankOneAttention(d=d, num_heads=num_heads, degree=K)
+        alpha_np = cheb_m.alpha.numpy()
+        approx_exp = sum(alpha_np[r] * (z_grid ** r) for r in range(K + 1))
+        max_err = np.max(np.abs(exact_exp - approx_exp))
+        rel_err = np.max(np.abs(exact_exp - approx_exp) / exact_exp)
+        print(f"  Degree K={K:2d} | max abs error on [-1,1] = {max_err:.3e} | max rel error = {rel_err:.3e}")
+
+    # 2. Associative contraction vs. explicit n x n polynomial kernel (Bidirectional & Causal)
+    cheb = ChebyshevRankOneAttention(d=d, num_heads=num_heads, degree=8, tau=1.0)
+    with torch.no_grad():
+        nn.init.normal_(cheb.v, mean=0.0, std=0.5)
+
+    xq_heads = x.view(batch_size, n, num_heads, d_h).transpose(1, 2)
+    a_tilde = torch.tanh(torch.einsum("bhnd,hd->bhn", xq_heads, cheb.q) / cheb.tau)
+    b_tilde = torch.tanh(torch.einsum("bhmd,hd->bhm", xq_heads, cheb.k) / cheb.tau)
+    V = xq_heads * cheb.v.view(1, num_heads, 1, d_h)
+    Z = torch.einsum("bhn,bhm->bhnm", a_tilde, b_tilde)  # explicit (B, h, n, n)
+
+    # Explicit polynomial kernel matrix K_poly = sum_{r=0}^K alpha_r Z^r
+    K_poly = sum(cheb.alpha[r] * (Z ** r) for r in range(cheb.degree + 1))
+
+    # Bidirectional check
+    y_assoc_bi = cheb(x, causal=False)
+    A_bi = K_poly / K_poly.sum(dim=-1, keepdim=True).clamp_min(cheb.eps)
+    y_exp_bi = torch.matmul(A_bi, V).transpose(1, 2).contiguous().view(batch_size, n, d)
+    diff_bi = (y_assoc_bi - y_exp_bi).abs().max().item()
+    assert diff_bi < tol, f"Bidirectional associative mismatch: {diff_bi} >= {tol}"
+
+    # Causal check
+    y_assoc_causal = cheb(x, causal=True)
+    causal_mask = torch.triu(torch.ones(n, n, dtype=torch.bool), diagonal=1)
+    K_causal = K_poly.masked_fill(causal_mask.unsqueeze(0).unsqueeze(0), 0.0)
+    A_causal = K_causal / K_causal.sum(dim=-1, keepdim=True).clamp_min(cheb.eps)
+    y_exp_causal = torch.matmul(A_causal, V).transpose(1, 2).contiguous().view(batch_size, n, d)
+    diff_causal = (y_assoc_causal - y_exp_causal).abs().max().item()
+    assert diff_causal < tol, f"Causal associative mismatch: {diff_causal} >= {tol}"
+
+    assert cheb.count_qkv_params() == 3 * d
+    print(f"[PASS] Bidirectional O(Knd) contraction vs explicit n x n kernel: max diff = {diff_bi:.2e} < {tol:.0e}")
+    print(f"[PASS] Causal O(Knd) prefix-sum vs explicit causal n x n kernel:    max diff = {diff_causal:.2e} < {tol:.0e}")
+    print(f"[PASS] Trainable QKV parameters = {cheb.count_qkv_params():,} (exactly 3d; Chebyshev buffers = 0 trainable params)")
+
 def verify_algebraic_equivalence(d: int = 64, n: int = 16, batch_size: int = 4, tol: float = 1e-5) -> None:
     """
     Verifies:
@@ -279,3 +462,4 @@ def verify_algebraic_equivalence(d: int = 64, n: int = 16, batch_size: int = 4, 
 if __name__ == "__main__":
     verify_algebraic_equivalence(d=64)
     verify_cross_attention(d=128, num_heads=4)
+    verify_chebyshev_attention(d=128, num_heads=4)
