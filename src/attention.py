@@ -301,6 +301,102 @@ class StructuredCrossAttention(nn.Module):
     def count_qkv_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
 
+class ChebyshevProductActivation(nn.Module):
+    """
+    Standalone Chebyshev Product Activation Layer (Eq. 19-20):
+      Phi_{R,K}(x) = sum_{r=1}^R alpha_r * prod_{j=1}^d (sum_{k=1}^K c_{rjk} T_{k-1}(tanh(x_j)))
+      y = x * [1 + tanh(Phi_{R,K}(x))]
+
+    Trainable parameters = R + R * d * K (reported strictly separately from 3d QKV params).
+    At R=4, K=4, d=128 => 4 + 4*128*4 = 2,052 trainable coefficients.
+    """
+
+    def __init__(self, d: int, rank_R: int = 4, degree_K: int = 4, factor_bound: float = 0.25, init_std: float = 0.02):
+        super().__init__()
+        assert rank_R >= 1 and degree_K >= 1
+        self.d = d
+        self.rank_R = rank_R
+        self.degree_K = degree_K
+        self.factor_bound = factor_bound
+
+        # R + R * d * K trainable coefficients
+        self.alpha = nn.Parameter(torch.empty(rank_R))
+        self.c = nn.Parameter(torch.zeros(rank_R, d, degree_K))
+
+        nn.init.normal_(self.alpha, mean=0.0, std=init_std)
+        # Initialize T_0 coefficient c_{r,j,0} = 1.0 so each factor starts near identity (1.0)
+        with torch.no_grad():
+            self.c[:, :, 0].fill_(1.0)
+            if degree_K > 1:
+                nn.init.normal_(self.c[:, :, 1:], mean=0.0, std=init_std)
+
+    def _chebyshev_basis(self, u: torch.Tensor) -> torch.Tensor:
+        """
+        Evaluates T_0(u), ..., T_{K-1}(u) on u in (-1, 1) via three-term recurrence:
+          T_0(u) = 1, T_1(u) = u, T_k(u) = 2 u T_{k-1}(u) - T_{k-2}(u).
+        u: (..., d)
+        Returns: (..., d, K)
+        """
+        basis = [torch.ones_like(u)]
+        if self.degree_K > 1:
+            basis.append(u)
+        for _ in range(2, self.degree_K):
+            basis.append(2.0 * u * basis[-1] - basis[-2])
+        return torch.stack(basis, dim=-1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        x: (..., d)
+        Returns: y = x * [1 + tanh(Phi_{R,K}(x))] with same shape as x
+        """
+        u = torch.tanh(x)                                      # (..., d) in (-1, 1)
+        T = self._chebyshev_basis(u)                           # (..., d, K)
+
+        # Raw inner Chebyshev sum: s_{..., r, j} = sum_{k=1}^K c_{rjk} T_{k-1}(u_j)
+        raw_factors = torch.einsum("...dk,rdk->...rd", T, self.c)
+
+        # Bound each factor smoothly in [1 - factor_bound, 1 + factor_bound] to prevent d-fold overflow/underflow
+        bounded_factors = 1.0 + self.factor_bound * torch.tanh(raw_factors - 1.0)
+
+        # Product across feature dimension d -> (..., R)
+        prod_d = torch.prod(bounded_factors, dim=-1)
+
+        # Weighted sum over R rank terms -> (...,)
+        phi = torch.einsum("...r,r->...", prod_d, self.alpha)
+
+        # Residual modulation: y = x * [1 + tanh(Phi_{R,K}(x))]
+        gate = 1.0 + torch.tanh(phi).unsqueeze(-1)
+        return x * gate
+
+    def count_activation_params(self) -> int:
+        return sum(p.numel() for p in self.parameters())
+
+
+def verify_chebyshev_activation(d: int = 128, rank_R: int = 4, degree_K: int = 4, n: int = 16, batch_size: int = 2) -> None:
+    """
+    Verifies:
+      1. Exact parameter count R + R * d * K (e.g., 2,052 at R=4, K=4, d=128).
+      2. Numerical stability (no NaN/Inf in forward or backward gradients across d=128 channels).
+    """
+    torch.manual_seed(29)
+    act = ChebyshevProductActivation(d=d, rank_R=rank_R, degree_K=degree_K)
+    expected_params = rank_R + rank_R * d * degree_K
+    actual_params = act.count_activation_params()
+    assert actual_params == expected_params, f"Param mismatch: {actual_params} != {expected_params}"
+
+    x = torch.randn(batch_size, n, d, requires_grad=True)
+    y = act(x)
+    loss = y.pow(2).mean()
+    loss.backward()
+
+    assert torch.isfinite(y).all(), "Non-finite output in ChebyshevProductActivation"
+    assert torch.isfinite(x.grad).all(), "Non-finite input gradient in ChebyshevProductActivation"
+    assert torch.isfinite(act.c.grad).all(), "Non-finite coefficient gradient in ChebyshevProductActivation"
+
+    print(f"\n=== Phase 2 Step 5: Chebyshev Product Activation Verification (d={d}, R={rank_R}, K={degree_K}) ===")
+    print(f"[PASS] Exact activation parameter count = {actual_params:,} (expected {expected_params:,}; reported separately from {3*d} QKV params)")
+    print(f"[PASS] Forward & backward gradient stability verified across d={d} product terms (max |grad_c| = {act.c.grad.abs().max().item():.3e})")
+
 def verify_cross_attention(d: int = 128, num_heads: int = 4, n_q: int = 12, n_k: int = 20, batch_size: int = 3, tol: float = 1e-5) -> None:
     """
     Verifies multi-head Cross-Attention exact algebraic equivalence against explicit
@@ -463,3 +559,4 @@ if __name__ == "__main__":
     verify_algebraic_equivalence(d=64)
     verify_cross_attention(d=128, num_heads=4)
     verify_chebyshev_attention(d=128, num_heads=4)
+    verify_chebyshev_activation(d=128, rank_R=4, degree_K=4)
