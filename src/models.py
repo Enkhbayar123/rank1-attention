@@ -116,9 +116,9 @@ class CrossDecoderBlock(nn.Module):
 
 class Seq2SeqCrossTransformer(nn.Module):
     """
-    Encoder-Decoder Transformer for Multi-Query Associative Recall (MQAR) / Seq2Seq tasks.
-    Uses deterministic sinusoidal positional encodings so adjacent (key, value) tokens
-    at (2i, 2i+1) bind cleanly, while only cross-attention parameterization varies.
+    Encoder-Decoder Transformer for Multi-Query Associative Recall (MQAR).
+    - Encoder uses causal self-attention + sinusoidal PE so odd slots (2i+1) bind (key_i, val_i).
+    - Decoder queries have NO positional bias (unordered query set), isolating cross-attention lookup.
     """
 
     def __init__(
@@ -136,7 +136,6 @@ class Seq2SeqCrossTransformer(nn.Module):
         self.d = d
         self.tok_emb = nn.Embedding(vocab_size, d)
 
-        # Deterministic sinusoidal positional encoding (1, max_len, d)
         pos = torch.arange(max_len, dtype=torch.float32).unsqueeze(1)
         div = torch.exp(torch.arange(0, d, 2, dtype=torch.float32) * (-math.log(10000.0) / d))
         pe = torch.zeros(1, max_len, d)
@@ -173,12 +172,13 @@ class Seq2SeqCrossTransformer(nn.Module):
 
     def forward(self, src_ids: torch.Tensor, tgt_ids: torch.Tensor) -> torch.Tensor:
         _, n_k = src_ids.shape
-        _, n_q = tgt_ids.shape
+        causal_mask = nn.Transformer.generate_square_subsequent_mask(n_k, device=src_ids.device)
 
         mem = self.tok_emb(src_ids) * math.sqrt(self.d) + self.pos_emb[:, :n_k, :]
-        mem = self.encoder(mem)
+        mem = self.encoder(mem, mask=causal_mask, is_causal=True)
 
-        x_q = self.tok_emb(tgt_ids) * math.sqrt(self.d) + self.pos_emb[:, :n_q, :]
+        # Unordered query tokens: pure token embeddings without conflicting positional bias
+        x_q = self.tok_emb(tgt_ids) * math.sqrt(self.d)
         for layer in self.decoder_layers:
             x_q = layer(x_q, mem)
 
