@@ -73,23 +73,26 @@ def prepare_dataset(dataset_name: str, data_dir: Path = Path("data")) -> tuple:
 
 
 def get_batch(data: torch.Tensor, batch_size: int, seq_len: int, device: str):
-    ix = torch.randint(len(data) - seq_len - 1, (batch_size,))
-    x = torch.stack([data[i : i + seq_len] for i in ix]).to(device)
-    y = torch.stack([data[i + 1 : i + 1 + seq_len] for i in ix]).to(device)
-    return x, y
+    if data.device.type != device:
+        data = data.to(device)
+    ix = torch.randint(len(data) - seq_len - 1, (batch_size,), device=device)
+    offsets = torch.arange(seq_len, device=device).unsqueeze(0)
+    idx = ix.unsqueeze(1) + offsets
+    return data[idx], data[idx + 1]
 
 
 @torch.no_grad()
 def evaluate_ppl(model: MiniGPT, val_data: torch.Tensor, batch_size: int, seq_len: int, device: str, eval_batches: int = 40) -> tuple:
     model.eval()
+    use_amp = device == "cuda"
     losses = []
-    # Fixed deterministic validation windows
     stride = max(1, (len(val_data) - seq_len - 1) // eval_batches)
     for b in range(eval_batches):
         start = (b * stride) % (len(val_data) - seq_len - 1)
         x = val_data[start : start + seq_len].unsqueeze(0).expand(batch_size, -1).to(device)
         y = val_data[start + 1 : start + 1 + seq_len].unsqueeze(0).expand(batch_size, -1).to(device)
-        _, loss = model(x, y)
+        with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+            _, loss = model(x, y)
         losses.append(loss.item())
     mean_loss = float(np.mean(losses))
     ppl = float(math.exp(min(mean_loss, 20.0)))
@@ -132,14 +135,21 @@ def train_lm_variant(
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.1)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=steps)
 
+    use_amp = device == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    train_data_dev = train_data.to(device)
+
     model.train()
     for _ in range(steps):
-        xb, yb = get_batch(train_data, batch_size, seq_len, device)
-        _, loss = model(xb, yb)
-        optimizer.zero_grad()
-        loss.backward()
+        xb, yb = get_batch(train_data_dev, batch_size, seq_len, device)
+        optimizer.zero_grad(set_to_none=True)
+        with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+            _, loss = model(xb, yb)
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        optimizer.step()
+        scaler.step(optimizer)
+        scaler.update()
         scheduler.step()
 
     val_loss, val_ppl = evaluate_ppl(
@@ -153,7 +163,6 @@ def train_lm_variant(
         n=seq_len, d=d_model, qk_mode=qk_mode, v_mode=v_mode, chebyshev_degree=chebyshev_degree
     )
 
-    # Warm-up batched latency & peak VRAM across batch sizes
     batch_sizes = [1, 16] if smoke_test else [1, 16, 64]
     latencies = {}
     for bs in batch_sizes:

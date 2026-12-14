@@ -246,16 +246,17 @@ class ChebyshevRankOneAttention(nn.Module):
         B, n_q, d = x_q.shape
         _, n_k, _ = x_k.shape
         h, d_h = self.num_heads, self.d_h
+        orig_dtype = x_q.dtype
 
-        xq_heads = x_q.view(B, n_q, h, d_h).transpose(1, 2)
-        xk_heads = x_k.view(B, n_k, h, d_h).transpose(1, 2)
+        xq_heads = x_q.view(B, n_q, h, d_h).transpose(1, 2).float()
+        xk_heads = x_k.view(B, n_k, h, d_h).transpose(1, 2).float()
 
-        a_tilde = torch.tanh(torch.einsum("bhnd,hd->bhn", xq_heads, self.q) / self.tau)
-        b_tilde = torch.tanh(torch.einsum("bhmd,hd->bhm", xk_heads, self.k) / self.tau)
-        V = xk_heads * self.v.view(1, h, 1, d_h)
+        a_tilde = torch.tanh(torch.einsum("bhnd,hd->bhn", xq_heads, self.q.float()) / self.tau)
+        b_tilde = torch.tanh(torch.einsum("bhmd,hd->bhm", xk_heads, self.k.float()) / self.tau)
+        V = xk_heads * self.v.float().view(1, h, 1, d_h)
 
         num = torch.zeros_like(xq_heads)
-        den = torch.zeros(B, h, n_q, device=x_q.device, dtype=x_q.dtype)
+        den = torch.zeros(B, h, n_q, device=x_q.device, dtype=torch.float32)
 
         a_pow = torch.ones_like(a_tilde)
         b_pow = torch.ones_like(b_tilde)
@@ -278,7 +279,7 @@ class ChebyshevRankOneAttention(nn.Module):
                 b_pow = b_pow * b_tilde
 
         Y_heads = num / den.clamp_min(self.eps).unsqueeze(-1)
-        return Y_heads.transpose(1, 2).contiguous().view(B, n_q, d)
+        return Y_heads.transpose(1, 2).contiguous().view(B, n_q, d).to(orig_dtype)
 
     def count_qkv_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
