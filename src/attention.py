@@ -202,8 +202,9 @@ class ChebyshevRankOneAttention(nn.Module):
         degree: int = 6,
         tau: float = 1.0,
         init_std: float = 0.02,
-        eps: float = 1e-6,
+        eps: float = 1e-3,
     ):
+
         super().__init__()
         assert d % num_heads == 0, f"d ({d}) must be divisible by num_heads ({num_heads})"
         assert degree >= 1, "Chebyshev polynomial degree K must be >= 1"
@@ -248,38 +249,40 @@ class ChebyshevRankOneAttention(nn.Module):
         h, d_h = self.num_heads, self.d_h
         orig_dtype = x_q.dtype
 
-        xq_heads = x_q.view(B, n_q, h, d_h).transpose(1, 2).float()
-        xk_heads = x_k.view(B, n_k, h, d_h).transpose(1, 2).float()
+        with torch.amp.autocast("cuda", enabled=False):
+            xq_heads = x_q.view(B, n_q, h, d_h).transpose(1, 2).float()
+            xk_heads = x_k.view(B, n_k, h, d_h).transpose(1, 2).float()
 
-        a_tilde = torch.tanh(torch.einsum("bhnd,hd->bhn", xq_heads, self.q.float()) / self.tau)
-        b_tilde = torch.tanh(torch.einsum("bhmd,hd->bhm", xk_heads, self.k.float()) / self.tau)
-        V = xk_heads * self.v.float().view(1, h, 1, d_h)
+            a_tilde = torch.tanh(torch.einsum("bhnd,hd->bhn", xq_heads, self.q.float()) / self.tau)
+            b_tilde = torch.tanh(torch.einsum("bhmd,hd->bhm", xk_heads, self.k.float()) / self.tau)
+            V = xk_heads * self.v.float().view(1, h, 1, d_h)
 
-        num = torch.zeros_like(xq_heads)
-        den = torch.zeros(B, h, n_q, device=x_q.device, dtype=torch.float32)
+            num = torch.zeros_like(xq_heads)
+            den = torch.zeros(B, h, n_q, device=x_q.device, dtype=torch.float32)
 
-        a_pow = torch.ones_like(a_tilde)
-        b_pow = torch.ones_like(b_tilde)
+            a_pow = torch.ones_like(a_tilde)
+            b_pow = torch.ones_like(b_tilde)
 
-        for r in range(self.degree + 1):
-            c_r = self.alpha[r]
-            if not causal:
-                u_r = torch.einsum("bhm,bhmd->bhd", b_pow, V)
-                z_r = b_pow.sum(dim=-1)
-                num = num + c_r * a_pow.unsqueeze(-1) * u_r.unsqueeze(2)
-                den = den + c_r * a_pow * z_r.unsqueeze(-1)
-            else:
-                U_r = torch.cumsum(b_pow.unsqueeze(-1) * V, dim=2)
-                Z_r = torch.cumsum(b_pow, dim=2)
-                num = num + c_r * a_pow.unsqueeze(-1) * U_r
-                den = den + c_r * a_pow * Z_r
+            for r in range(self.degree + 1):
+                c_r = self.alpha[r]
+                if not causal:
+                    u_r = torch.einsum("bhm,bhmd->bhd", b_pow, V)
+                    z_r = b_pow.sum(dim=-1)
+                    num = num + c_r * a_pow.unsqueeze(-1) * u_r.unsqueeze(2)
+                    den = den + c_r * a_pow * z_r.unsqueeze(-1)
+                else:
+                    U_r = torch.cumsum(b_pow.unsqueeze(-1) * V, dim=2)
+                    Z_r = torch.cumsum(b_pow, dim=2)
+                    num = num + c_r * a_pow.unsqueeze(-1) * U_r
+                    den = den + c_r * a_pow * Z_r
 
-            if r < self.degree:
-                a_pow = a_pow * a_tilde
-                b_pow = b_pow * b_tilde
+                if r < self.degree:
+                    a_pow = a_pow * a_tilde
+                    b_pow = b_pow * b_tilde
 
-        Y_heads = num / den.clamp_min(self.eps).unsqueeze(-1)
-        return Y_heads.transpose(1, 2).contiguous().view(B, n_q, d).to(orig_dtype)
+            Y_heads = num / den.clamp_min(self.eps).unsqueeze(-1)
+            return Y_heads.transpose(1, 2).contiguous().view(B, n_q, d).to(orig_dtype)
+
 
     def count_qkv_params(self) -> int:
         return sum(p.numel() for p in self.parameters())

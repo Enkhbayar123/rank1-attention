@@ -82,16 +82,23 @@ def get_batch(data: torch.Tensor, batch_size: int, seq_len: int, device: str):
 
 
 @torch.no_grad()
-def evaluate_ppl(model: MiniGPT, val_data: torch.Tensor, batch_size: int, seq_len: int, device: str, eval_batches: int = 40) -> tuple:
+def evaluate_ppl(
+    model: MiniGPT,
+    val_data: torch.Tensor,
+    batch_size: int,
+    seq_len: int,
+    device: str,
+    eval_batches: int = 40,
+) -> tuple:
     model.eval()
-    use_amp = device == "cuda"
+    use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
     losses = []
     stride = max(1, (len(val_data) - seq_len - 1) // eval_batches)
     for b in range(eval_batches):
         start = (b * stride) % (len(val_data) - seq_len - 1)
         x = val_data[start : start + seq_len].unsqueeze(0).expand(batch_size, -1).to(device)
         y = val_data[start + 1 : start + 1 + seq_len].unsqueeze(0).expand(batch_size, -1).to(device)
-        with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
             _, loss = model(x, y)
         losses.append(loss.item())
     mean_loss = float(np.mean(losses))
@@ -135,25 +142,28 @@ def train_lm_variant(
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.1)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=steps)
 
-    use_amp = device == "cuda"
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    # bfloat16 avoids FP16 GradScaler overflow on 50k-vocab cross-entropy + Chebyshev polynomials
+    use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
     train_data_dev = train_data.to(device)
 
     model.train()
     for _ in range(steps):
         xb, yb = get_batch(train_data_dev, batch_size, seq_len, device)
         optimizer.zero_grad(set_to_none=True)
-        with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
             _, loss = model(xb, yb)
-        scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)
+        loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        scaler.step(optimizer)
-        scaler.update()
+        optimizer.step()
         scheduler.step()
 
     val_loss, val_ppl = evaluate_ppl(
-        model, val_data, batch_size=min(batch_size, 16), seq_len=seq_len, device=device, eval_batches=10 if smoke_test else 40
+        model,
+        val_data,
+        batch_size=min(batch_size, 16),
+        seq_len=seq_len,
+        device=device,
+        eval_batches=10 if smoke_test else 40,
     )
 
     param_info = model.parameter_breakdown()
@@ -189,10 +199,22 @@ def main():
     parser = argparse.ArgumentParser(description="Experiment 3: Small Causal LLM Benchmark")
     parser.add_argument("--smoke-test", action="store_true", help="Fast local CPU smoke test")
     parser.add_argument("--datasets", nargs="+", default=["shakespeare", "wikitext2"])
+    parser.add_argument(
+        "--only-cheb",
+        action="store_true",
+        help="Run only configs 5a, 5b, 5c, and 6 (Chebyshev variants + Phi_{4,4} activation)",
+    )
+    parser.add_argument("--out", type=str, default=None, help="Optional custom output JSON path")
     args = parser.parse_args()
 
     hw = get_device_info()
     device = hw["device"]
+
+    active_configs = (
+        [cfg for cfg in LLM_CONFIGS if cfg[0].startswith(("5a.", "5b.", "5c.", "6."))]
+        if args.only_cheb
+        else LLM_CONFIGS
+    )
 
     if args.smoke_test:
         datasets = ["shakespeare"]
@@ -223,7 +245,7 @@ def main():
         print(header)
         print("-" * len(header))
 
-        for label, variant, deg, use_act in LLM_CONFIGS:
+        for label, variant, deg, use_act in active_configs:
             runs = [
                 train_lm_variant(
                     train_data=train_data,
@@ -267,7 +289,9 @@ def main():
                 f"{ref['latencies']['B=16']['ms_per_sample']:>8.4f}"
             )
 
-    out_path = Path("results/exp3_small_llm.json")
+    default_out = "results/exp3_small_llm_cheb.json" if args.only_cheb else "results/exp3_small_llm.json"
+    out_path = Path(args.out if args.out else default_out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(results, indent=2))
     print(f"\nSaved Small Causal LLM results to {out_path}")
 
