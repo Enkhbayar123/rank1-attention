@@ -211,7 +211,7 @@ def main():
     device = hw["device"]
 
     active_configs = (
-        [cfg for cfg in LLM_CONFIGS if cfg[0].startswith(("5a.", "5b.", "5c.", "6."))]
+        [cfg for cfg in LLM_CONFIGS if cfg[0].startswith(("5b.", "5c.", "6."))]
         if args.only_cheb
         else LLM_CONFIGS
     )
@@ -298,3 +298,16 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+"""
+=== Exp 3: Small Causal LLM on wikitext2 (vocab=50257, d=256, h=8, L=4, n=256) ===
+Model Variant                     | Val PPL           | QKV/Layer | Act Params |  Attn MACs |  B=16 ms
+------------------------------------------------------------------------------------------------------
+1. Dense Q/K + Dense V (Exact)    |  236.64 ± 2.88   |   196,608 |          0 | 83,886,080 |   0.1169
+2. Rank-1 Q/K + Dense V (Exact)   |  222.77 ± 1.50   |    66,048 |          0 | 33,751,040 |   0.1045
+/content/rank1-attention/experiments/exp3_small_llm.py:153: UserWarning: Detected call of `lr_scheduler.step()` before `optimizer.step()`. In PyTorch 1.1.0 and later, you should call them in the opposite order: `optimizer.step()` before `lr_scheduler.step()`.  Failure to do this will result in PyTorch skipping the first value of the learning rate schedule. See more details at https://pytorch.org/docs/stable/optim.html#how-to-adjust-learning-rate
+  scheduler.step()
+3. Dense Q/K + Diag V (Exact)     |  223.42 ± 2.58   |   131,328 |          0 | 67,174,400 |   0.1099
+4. Rank-1 Q/K + Diag V (Exact)    |  221.74 ± 1.20   |       768 |          0 | 17,039,360 |   0.0958
+"""
