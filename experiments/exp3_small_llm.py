@@ -211,7 +211,7 @@ def main():
     device = hw["device"]
 
     active_configs = (
-        [cfg for cfg in LLM_CONFIGS if cfg[0].startswith(("5b.", "5c.", "6."))]
+        [cfg for cfg in LLM_CONFIGS if cfg[0].startswith(("5a", "5b.", "5c.", "6."))]
         if args.only_cheb
         else LLM_CONFIGS
     )
@@ -310,4 +310,12 @@ Model Variant                     | Val PPL           | QKV/Layer | Act Params |
   scheduler.step()
 3. Dense Q/K + Diag V (Exact)     |  223.42 ± 2.58   |   131,328 |          0 | 67,174,400 |   0.1099
 4. Rank-1 Q/K + Diag V (Exact)    |  221.74 ± 1.20   |       768 |          0 | 17,039,360 |   0.0958
+
+=== Exp 3: Small Causal LLM on wikitext2 (vocab=50257, d=256, h=8, L=4, n=256) ===
+Model Variant                     | Val PPL           | QKV/Layer | Act Params |  Attn MACs |  B=16 ms
+------------------------------------------------------------------------------------------------------
+5a. Rank-1 + Chebyshev (K=4)      |  318.88 ± 66.17  |       768 |          0 |    851,968 |   0.1043
+5b. Rank-1 + Chebyshev (K=6)      |  228.06 ± 0.75   |       768 |          0 |  1,114,112 |   0.1529
+5c. Rank-1 + Chebyshev (K=8)      |  222.42 ± 0.48   |       768 |          0 |  1,376,256 |   0.1890
+6. Rank-1 Exact + Phi_{4,4} Act   |  222.93 ± 2.78   |       768 |     16,400 | 17,039,360 |   0.0979
 """
