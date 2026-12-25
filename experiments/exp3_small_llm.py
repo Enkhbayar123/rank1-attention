@@ -207,17 +207,26 @@ def main():
         action="store_true",
         help="Run only configs 5a, 5b, 5c, and 6 (Chebyshev variants + Phi_{4,4} activation)",
     )
+    parser.add_argument(
+        "--only-sota",
+        action="store_true",
+        help="Run only Linear Transformer, Performer, and MQA baselines",
+    )
     parser.add_argument("--out", type=str, default=None, help="Optional custom output JSON path")
     args = parser.parse_args()
 
     hw = get_device_info()
     device = hw["device"]
 
-    active_configs = (
-        [cfg for cfg in LLM_CONFIGS if cfg[0].startswith(("5a", "5b.", "5c.", "6."))]
-        if args.only_cheb
-        else LLM_CONFIGS
-    )
+    if args.only_cheb:
+        active_configs = [cfg for cfg in LLM_CONFIGS if cfg[0].startswith(("5a", "5b.", "5c.", "6."))]
+    elif args.only_sota:
+        active_configs = [
+            cfg for cfg in LLM_CONFIGS
+            if cfg[1] in ("linear_transformer", "performer", "mqa")
+        ]
+    else:
+        active_configs = LLM_CONFIGS
 
     if args.smoke_test:
         datasets = ["shakespeare"]
@@ -292,7 +301,13 @@ def main():
                 f"{ref['latencies']['B=16']['ms_per_sample']:>8.4f}"
             )
 
-    default_out = "results/exp3_small_llm_cheb.json" if args.only_cheb else "results/exp3_small_llm.json"
+        if args.only_cheb:
+            default_out = "results/exp3_small_llm_cheb.json"
+        elif args.only_sota:
+            default_out = "results/exp3_small_llm_sota.json"
+        else:
+            default_out = "results/exp3_small_llm.json"
+
     out_path = Path(args.out if args.out else default_out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(results, indent=2))
