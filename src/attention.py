@@ -333,6 +333,140 @@ class ChebyshevProductActivation(nn.Module):
     def count_activation_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
 
+class LinearTransformerAttention(nn.Module):
+    """Causal Linear Transformer (Katharopoulos et al., 2020) using ELU(x) + 1 feature map."""
+    def __init__(self, d: int, num_heads: int, eps: float = 1e-6):
+        super().__init__()
+        assert d % num_heads == 0
+        self.d = d
+        self.num_heads = num_heads
+        self.head_dim = d // num_heads
+        self.eps = eps
+
+        self.W_q = nn.Linear(d, d, bias=False)
+        self.W_k = nn.Linear(d, d, bias=False)
+        self.W_v = nn.Linear(d, d, bias=False)
+
+    def count_qkv_params(self) -> int:
+        return sum(p.numel() for p in (self.W_q.weight, self.W_k.weight, self.W_v.weight))
+
+    def _phi(self, x: torch.Tensor) -> torch.Tensor:
+        return F.elu(x) + 1.0
+
+    def forward(self, x: torch.Tensor, causal: bool = True) -> torch.Tensor:
+        B, n, d = x.shape
+        H, D = self.num_heads, self.head_dim
+
+        q = self._phi(self.W_q(x).view(B, n, H, D).transpose(1, 2))  # (B, H, n, D)
+        k = self._phi(self.W_k(x).view(B, n, H, D).transpose(1, 2))  # (B, H, n, D)
+        v = self.W_v(x).view(B, n, H, D).transpose(1, 2)             # (B, H, n, D)
+
+        if causal:
+            kv = torch.einsum("bhnd,bhne->bhnde", k, v)              # (B, H, n, D, D)
+            S = torch.cumsum(kv, dim=2)
+            Z = torch.cumsum(k, dim=2)
+            num = torch.einsum("bhnd,bhnde->bhne", q, S)
+            den = torch.einsum("bhnd,bhnd->bhn", q, Z).unsqueeze(-1)
+        else:
+            S = torch.einsum("bhnd,bhne->bhde", k, v)
+            Z = k.sum(dim=2)
+            num = torch.einsum("bhnd,bhde->bhne", q, S)
+            den = torch.einsum("bhnd,bhd->bhn", q, Z).unsqueeze(-1)
+
+        out = num / (den + self.eps)
+        return out.transpose(1, 2).contiguous().view(B, n, d)
+
+
+class PerformerAttention(nn.Module):
+    """Causal Performer (Choromanski et al., 2021) using FAVOR+ positive random features."""
+    def __init__(self, d: int, num_heads: int, num_features: int = 64, eps: float = 1e-6):
+        super().__init__()
+        assert d % num_heads == 0
+        self.d = d
+        self.num_heads = num_heads
+        self.head_dim = d // num_heads
+        self.num_features = num_features
+        self.eps = eps
+
+        self.W_q = nn.Linear(d, d, bias=False)
+        self.W_k = nn.Linear(d, d, bias=False)
+        self.W_v = nn.Linear(d, d, bias=False)
+
+        proj = torch.randn(num_heads, num_features, self.head_dim)
+        for h in range(num_heads):
+            for start in range(0, num_features, self.head_dim):
+                end = min(start + self.head_dim, num_features)
+                q_mat, _ = torch.linalg.qr(torch.randn(self.head_dim, self.head_dim))
+                proj[h, start:end] = q_mat[: end - start]
+        self.register_buffer("omega", proj)
+
+    def count_qkv_params(self) -> int:
+        return sum(p.numel() for p in (self.W_q.weight, self.W_k.weight, self.W_v.weight))
+
+    def _favor_plus(self, x: torch.Tensor) -> torch.Tensor:
+        scale = self.head_dim ** -0.25
+        x_scaled = x * scale
+        data_norm = (x_scaled ** 2).sum(dim=-1, keepdim=True) / 2.0
+        xw = torch.einsum("bhnd,hmd->bhnm", x_scaled, self.omega)
+        return torch.exp(xw - data_norm).clamp(max=1e4) / math.sqrt(self.num_features)
+
+    def forward(self, x: torch.Tensor, causal: bool = True) -> torch.Tensor:
+        B, n, d = x.shape
+        H, D = self.num_heads, self.head_dim
+
+        q = self._favor_plus(self.W_q(x).view(B, n, H, D).transpose(1, 2))
+        k = self._favor_plus(self.W_k(x).view(B, n, H, D).transpose(1, 2))
+        v = self.W_v(x).view(B, n, H, D).transpose(1, 2)
+
+        if causal:
+            kv = torch.einsum("bhnm,bhnd->bhnmd", k, v)
+            S = torch.cumsum(kv, dim=2)
+            Z = torch.cumsum(k, dim=2)
+            num = torch.einsum("bhnm,bhnmd->bhnd", q, S)
+            den = torch.einsum("bhnm,bhnm->bhn", q, Z).unsqueeze(-1)
+        else:
+            S = torch.einsum("bhnm,bhnd->bhmd", k, v)
+            Z = k.sum(dim=2)
+            num = torch.einsum("bhnm,bhmd->bhnd", q, S)
+            den = torch.einsum("bhnm,bhm->bhn", q, Z).unsqueeze(-1)
+
+        out = num / (den + self.eps)
+        return out.transpose(1, 2).contiguous().view(B, n, d)
+
+
+class MultiQueryAttention(nn.Module):
+    """Causal Multi-Query Attention (Shazeer, 2019): H query heads, 1 shared K/V head."""
+    def __init__(self, d: int, num_heads: int):
+        super().__init__()
+        assert d % num_heads == 0
+        self.d = d
+        self.num_heads = num_heads
+        self.head_dim = d // num_heads
+
+        self.W_q = nn.Linear(d, d, bias=False)
+        self.W_k = nn.Linear(d, self.head_dim, bias=False)
+        self.W_v = nn.Linear(d, self.head_dim, bias=False)
+
+    def count_qkv_params(self) -> int:
+        return sum(p.numel() for p in (self.W_q.weight, self.W_k.weight, self.W_v.weight))
+
+    def forward(self, x: torch.Tensor, causal: bool = True) -> torch.Tensor:
+        B, n, d = x.shape
+        H, D = self.num_heads, self.head_dim
+
+        q = self.W_q(x).view(B, n, H, D).transpose(1, 2)
+        k = self.W_k(x).view(B, n, 1, D).transpose(1, 2).expand(B, H, n, D)
+        v = self.W_v(x).view(B, n, 1, D).transpose(1, 2).expand(B, H, n, D)
+
+        attn = (q @ k.transpose(-2, -1)) / math.sqrt(D)
+        if causal:
+            mask = torch.triu(torch.ones(n, n, device=x.device, dtype=torch.bool), diagonal=1)
+            attn = attn.masked_fill(mask, float("-inf"))
+        attn = F.softmax(attn, dim=-1)
+
+        out = (attn @ v).transpose(1, 2).contiguous().view(B, n, d)
+        return out
+
 
 def verify_algebraic_equivalence(d: int = 64, n: int = 16, batch_size: int = 4, tol: float = 1e-5) -> None:
     torch.manual_seed(42)

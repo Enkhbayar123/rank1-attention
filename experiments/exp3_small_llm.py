@@ -19,6 +19,9 @@ LLM_CONFIGS = [
     ("5b. Rank-1 + Chebyshev (K=6)", "chebyshev_rank1", 6, False),
     ("5c. Rank-1 + Chebyshev (K=8)", "chebyshev_rank1", 8, False),
     ("6. Rank-1 Exact + Phi_{4,4} Act", "rank1_diag", None, True),
+    ("Linear Transformer (ELU+1)", "linear_transformer", None, False),
+    ("Performer (FAVOR+, M=64)",   "performer",          None, False),
+    ("MQA (Shared KV Head)",       "mqa",                None, False),
 ]
 
 SHAKESPEARE_URL = "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"

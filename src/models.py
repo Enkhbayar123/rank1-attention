@@ -8,6 +8,9 @@ from src.attention import (
     StructuredCrossAttention,
     ChebyshevRankOneAttention,
     ChebyshevProductActivation,
+    LinearTransformerAttention,
+    PerformerAttention,
+    MultiQueryAttention,
 )
 
 
@@ -232,6 +235,13 @@ class CausalTransformerBlock(nn.Module):
             self.attn = StructuredAttention(d=d, num_heads=num_heads, qk_mode="rank1", v_mode="diag")
         elif attn_variant == "chebyshev_rank1":
             self.attn = ChebyshevRankOneAttention(d=d, num_heads=num_heads, degree=chebyshev_degree)
+        elif attn_variant == "linear_transformer":
+            self.attn = LinearTransformerAttention(d=d, num_heads=num_heads)
+        elif attn_variant == "performer":
+            self.attn = PerformerAttention(d=d, num_heads=num_heads, num_features=64)
+        elif attn_variant == "mqa":
+            self.attn = MultiQueryAttention(d=d, num_heads=num_heads)
+
         else:
             raise ValueError(f"Unknown attn_variant: {attn_variant}")
 
