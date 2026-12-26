@@ -223,7 +223,7 @@ def main():
     elif args.only_sota:
         active_configs = [
             cfg for cfg in LLM_CONFIGS
-            if cfg[1] in ("linear_transformer", "performer", "mqa")
+            if cfg[1] in ("performer", "mqa")
         ]
     else:
         active_configs = LLM_CONFIGS
@@ -336,4 +336,16 @@ Model Variant                     | Val PPL           | QKV/Layer | Act Params |
 5b. Rank-1 + Chebyshev (K=6)      |  228.06 ± 0.75   |       768 |          0 |  1,114,112 |   0.1529
 5c. Rank-1 + Chebyshev (K=8)      |  222.42 ± 0.48   |       768 |          0 |  1,376,256 |   0.1890
 6. Rank-1 Exact + Phi_{4,4} Act   |  222.93 ± 2.78   |       768 |     16,400 | 17,039,360 |   0.0979
+
+=== Exp 3: Small Causal LLM on shakespeare (vocab=65, d=256, h=8, L=4, n=256) ===
+Model Variant                     | Val PPL           | QKV/Layer | Act Params |  Attn MACs |  B=16 ms
+------------------------------------------------------------------------------------------------------
+Linear Transformer (ELU+1)        |   10.43 ± 0.13   |   196,608 |          0 | 17,039,360 |   0.2920
+Performer (FAVOR+, M=64)          |    9.53 ± 0.05   |   196,608 |          0 | 17,039,360 |   0.5778
+MQA (Shared KV Head)              |   10.31 ± 0.05   |    81,920 |          0 | 17,039,360 |   0.1305
+
+=== Exp 3: Small Causal LLM on wikitext2 (vocab=50257, d=256, h=8, L=4, n=256) ===
+Model Variant                     | Val PPL           | QKV/Layer | Act Params |  Attn MACs |  B=16 ms
+------------------------------------------------------------------------------------------------------
+Linear Transformer (ELU+1)        |  223.87 ± 2.05   |   196,608 |          0 | 17,039,360 |   0.2924
 """
